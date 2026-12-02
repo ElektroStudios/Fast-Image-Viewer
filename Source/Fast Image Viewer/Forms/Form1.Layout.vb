@@ -12,8 +12,6 @@ Imports System.Runtime.InteropServices
 Imports System.Threading
 Imports System.Windows.Forms
 
-Imports Fast_Image_Viewer
-
 Imports Microsoft.VisualBasic.FileIO
 Imports Microsoft.Win32
 
