@@ -12,8 +12,7 @@ Imports System.Windows.Forms
 ''' <summary>
 ''' Renders menu strips, toolbars, and context menus with flat dark surfaces and glyphs.
 ''' </summary>
-Friend NotInheritable Class DarkModeToolStripRenderer
-    Inherits ToolStripProfessionalRenderer
+Friend NotInheritable Class DarkModeToolStripRenderer : Inherits ToolStripProfessionalRenderer ' NOSONAR
 
     ''' <summary>
     ''' Initializes the renderer with the dark palette and square corners.

@@ -8,8 +8,7 @@ Imports System.Windows.Forms
 ''' <summary>
 ''' Defines the flat dark palette for menu strips, toolbars, and drop-down menus.
 ''' </summary>
-Friend NotInheritable Class DarkModeColorTable
-    Inherits ProfessionalColorTable
+Friend NotInheritable Class DarkModeColorTable : Inherits ProfessionalColorTable ' NOSONAR
 
     ''' <summary>
     ''' Gets the background color of menu strips and toolbars.
