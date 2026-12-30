@@ -1,0 +1,141 @@
+# Build and test the Windows application and prepare its Inno Setup distribution.
+# Releases are never published automatically; draft mode requires manual publication.
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      # build-only generates both packages without creating a tag or release.
+      # draft creates a draft release for manual review and publication.
+      mode:
+        description: Publication mode
+        type: choice
+        required: true
+        default: build-only
+        options:
+          - build-only
+          - draft
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          submodules: recursive
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
+
+      - name: Restore and build solution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $solution = 'Source/Fast Image Viewer.slnx'
+
+          # Follow the existing AppVeyor restore and build procedure.
+          & dotnet nuget locals all --clear
+          if ($LASTEXITCODE -ne 0) {
+              throw "NuGet cache cleanup failed: $LASTEXITCODE"
+          }
+
+          & dotnet restore $solution
+          if ($LASTEXITCODE -ne 0) {
+              throw "Restore failed: $LASTEXITCODE"
+          }
+
+          # Preserve project settings and execute the existing MSBuild targets.
+          & msbuild.exe $solution /p:Configuration=Release /p:Platform=x64 /p:GenerateResourceUsePreserializedResources=false /maxcpucount
+          if ($LASTEXITCODE -ne 0) {
+              throw "MSBuild failed: $LASTEXITCODE"
+          }
+
+      - name: Run existing .NET 10 xUnit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testAssembly = 'Source/Fast Image Viewer.Tests/bin/x64/Release/net10.0/FastImageViewer.Tests.dll'
+          if (-not (Test-Path -LiteralPath $testAssembly -PathType Leaf)) {
+              throw "Missing test assembly: $testAssembly"
+          }
+
+          # Match AppVeyor: run the existing portable linked-source suite.
+          # This does not certify the separate net48 Windows-specific tests.
+          & dotnet exec $testAssembly
+          if ($LASTEXITCODE -ne 0) {
+              throw "xUnit tests failed: $LASTEXITCODE"
+          }
+
+      - name: Stage application binaries
+        shell: python
+        run: |
+          import os
+          import shutil
+          from pathlib import Path
+
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          project = workspace / 'Source/Fast Image Viewer'
+          source = project / 'bin/x64/Release'
+          target = Path(os.environ['RUNNER_TEMP']) / 'application'
+
+          required = (
+              'Fast Image Viewer.exe',
+              'Fast Image Viewer.exe.config',
+              'Hotkeys.txt',
+              'Ookii.Dialogs.WinForms.dll',
+              'System.Buffers.dll',
+              'System.Memory.dll',
+              'System.Numerics.Vectors.dll',
+              'System.Runtime.CompilerServices.Unsafe.dll',
+              'System.Resources.Extensions.dll',
+          )
+          for name in required:
+              if not (source / name).is_file():
+                  raise FileNotFoundError(f'Required distribution file missing: {name}')
+
+          # Use only the freshly built application output, never the test output.
+          shutil.copytree(source, target)
+
+          # Verify the tracked keyboard reference is shipped unchanged.
+          if (target / 'Hotkeys.txt').read_bytes() != (project / 'Hotkeys.txt').read_bytes():
+              raise ValueError('The distributed Hotkeys.txt differs from the project source.')
+
+          print('Staged application and required distribution resources.')
+
+      - name: Upload application binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: application
+          path: ${{ runner.temp }}/application/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  release:
+    needs: build
+    permissions:
+      contents: write
+    uses: ElektroStudios/Reusable-Workflows/.github/workflows/inno-setup-release.yml@main
+    with:
+      installer-archive: '# Inno Setup source-code.zip'
+      changelog-path: 'Docs/CHANGELOG.md'
+      executable: 'Fast Image Viewer.exe'
+
+      # The original installer application directory is empty.
+      replace-app-payload: false
+
+      # Exclude PDB symbols and assembly XML documentation from both packages.
+      # Preserve runtime dependencies and configuration files.
+      remove-dotnet-development-files: true
+
+      asset-prefix: 'Fast Image Viewer'
+      installer-name-format: '{prefix} v{version} SETUP.exe'
+      archive-name-format: '{prefix} v{version} PORTABLE.zip'
+      artifact-name: application
+      mode: ${{ inputs.mode }}
